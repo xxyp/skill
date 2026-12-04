@@ -1,606 +1,261 @@
 ---
 name: tech-wechat-writer
-description: 给定主题和关键词，自动搜索素材、收集官方信息与图片、撰写 1000-2000 字公众号文章并推送到草稿箱。文章风格对标「大模型前线观察」公众号爆款规律（数字+反差+问号标题、第一段甩数据、敢泼冷水、金句结尾），注重数据准确性和事实核查。适用于科技话题速报、产品发布解读、开源项目介绍、大模型/技术趋势分析等场景。触发词：写科技公众号、自动写公众号、主题写作、tech-wechat-writer。
+description: 「大模型前线观察」专属公众号端到端写作与草稿推送 Skill，核心面向 AI、Qwen、DeepSeek 及大模型前线动态。内置六大主题分流剧本（重磅模型首发评测、开源神器单品深扒、论文架构与后训练精读、本地部署显存算账、前线格局深度观察、开源周榜生态盘点），融合机器之心、量子位、新智元、刘聪NLP、智东西、智猩猩、袋鼠帝 7 大标杆号爆款钩子与短段节奏技法，配备原生中文去 AI 味规范与 check_format.py 机械校验。同时支持「宝藏工具日更」（tool_radar.py + tool_vault.py）与「Qwen/本地部署日更」（vram_calc.py）。触发词：写科技公众号、自动写公众号、主题写作、tech-wechat-writer、大模型前线观察、写一篇 Qwen、写一篇 DeepSeek、模型发布解读、开源项目介绍、论文精读、宝藏工具、每日工具、本地部署、显存算账、跑得起来吗。
 agent_created: true
 ---
 
-# Tech WeChat Writer — 主题驱动的科技公众号自动写作
+# Tech WeChat Writer（大模型前线观察 · 六大主题重构版）
 
-## 概述
+给定一个主题或线索，端到端完成：**主题分流 → 一手深挖与原图抓取 → 框架与事实核验 → 标杆号技法成稿 → 中文去 AI 味 → 表格转图与预览 → 机械校验 → 推送草稿箱并 API 实测核对**。
 
-给定一个主题（和可选关键词），自动完成：搜索素材 → 收集官方信息与图片 → 撰写 1000-2000 字公众号文章 → 事实核查 → 推送到草稿箱。文章风格对标「大模型前线观察」公众号爆款规律，强调数据引用、事实准确、有判断且敢泼冷水、第一人称体验感、金句可传播。
-
-## 何时使用
-
-- 用户给出一个科技主题，要求写一篇公众号文章
-- 用户说"写一篇关于 X 的公众号""自动写公众号""帮我写科技文章并推送"
-- 用户明确要求端到端：从搜索到成稿到推送草稿箱
-
-## 输入
-
-用户需提供：
-1. **主题**（必需）：如"Qwen3.8 发布""GitHub Trending 项目盘点"
-2. **关键词**（可选）：辅助搜索的补充关键词，如"2.4T 开源 对标 Fable 5"
-3. **参考链接**（可选）：用户提供的原始素材链接
-
-如果用户只给了主题没有关键词，从主题中提取关键词并补充中英文搜索词。
-
-## 完整工作流
-
-### Phase 1：素材搜集
-
-#### 1.1 启动 wewrite 任务
-
-```bash
-wewrite diagnose --json 2>&1 | head -60
-wewrite run start --topic "{主题}" --mode draft --visual-mode none
-wewrite run update --patch '{"flags": {"skip_publish": false, "skip_image_gen": true, "use_writer_model": false, "needs_onboard": true, "diagnosed_at": "YYYY-MM-DD"}}'
-```
-
-#### 1.2 多维搜索
-
-执行 **3-5 次 WebSearch**，覆盖以下维度：
-
-| 搜索维度 | 示例查询 |
-|---------|---------|
-| 核心新闻 | "{主题} 发布 官宣 {年份}" |
-| 技术细节 | "{主题} 参数 架构 benchmark 性能" |
-| 横向对比 | "{主题} vs {竞品} 对比 评测" |
-| 官方来源 | "{主题} 官方 GitHub blog announcement" |
-| 行业反应 | "{主题} 评价 反响 影响" |
-
-搜索时注意：
-- 优先使用 `topic: "news"` 获取最新信息
-- 中英文关键词交替使用，覆盖国内外来源
-- 用 `query_keyword_groups` 做多维对比搜索
-
-#### 1.3 深度抓取
-
-对以下类型页面执行 WebFetch，提取详细信息和图片 URL：
-
-- **官方页面**：GitHub repo、官方博客、产品页面、文档
-- **权威媒体报道**：智东西、机器之心、36氪、新华财经、IT之家等
-- **外媒报道**：TechCrunch、The Information、Bloomberg 等
-
-每次 WebFetch 的 prompt 模板（必须包含图片提取）：
-
-```
-提取这个页面的以下信息：
-1. 项目/产品名、一句话描述
-2. 核心功能、技术特点、参数规格
-3. benchmark 数据、定价信息、对比数据
-4. 发布时间、开源协议、体验地址
-
-【图片提取——这是最高优先级任务】
-5. 列出页面中所有图片的完整 URL，按类型分类：
-   - demo/效果展示图（实际运行截图、输入输出对比）
-   - 评测/benchmark 对比图（性能数据图表）
-   - 架构/流程图（技术架构图、数据流图、训练流程图）
-   - 官方介绍图/banner（产品宣传图、官网 hero 图）
-   - 其他相关图片
-每张图片标注：文件类型（png/jpg/webp）、用途、在页面中的位置。
-如果页面是 GitHub README，特别注意根目录下的 assets/、images/、docs/ 目录中的图片。
-如果页面是 arXiv 论文页（HTML），用 `grep -oP 'src="[^"]*\.(png|jpg)'` 提取所有图片 URL。
-把图片 URL 完整列出，不要省略。
-```
-
-#### 1.4 下载项目真实图片
-
-**核心原则：下载官方/项目的真实图片，禁止用 PIL 自生成信息图。封面也从这些真实图片中选。**
-
-图片来源不止 GitHub，要覆盖所有渠道。按来源分四种情况：
+本 Skill 是 `wewrite` 的科技垂类增强层。**任务状态机复用 `wewrite`，文风、分主题骨架、配图与排版门禁一律以本文件及 `references/` 为准。**
 
 ---
 
-**来源 1：GitHub 仓库 → 用 `git/trees` API 列文件**
+## 第一步：六大主题路由（开工必判，严禁混套模具）
 
-GitHub 首页 HTML 渲染慢、图片 URL 藏在 JS 里，直接用 API：
+动笔前先将任务归入以下 **6 大主题之一**，并加载 `references/theme-playbooks.md` 对应剧本：
 
-```bash
-# 递归列出仓库所有图片文件
-curl -sL "https://api.github.com/repos/{owner}/{repo}/git/trees/main?recursive=1" \
-  | python3 -c "
-import json, sys
-data = json.load(sys.stdin)
-for f in data.get('tree', []):
-    path = f['path']
-    if any(path.lower().endswith(ext) for ext in ['.png','.jpg','.jpeg','.webp','.gif']):
-        print(f['path'])
-" | head -30
-```
+| 主题代号（`--type`） | 适用场景（聚焦 AI / Qwen / DeepSeek） | 对标标杆号技法 | 核心骨架与收尾特征 |
+|---------------------|--------------------------------------|---------------|------------------|
+| **`model-release`** | Qwen / DeepSeek / 海外旗舰新模型开源或发布 | 机器之心 + 刘聪NLP + 量子位 | 代际反差破冰 → 省流架构定位 & 榜单挑 1~2 点狠打（全表归图）→ Demo 三拍实测 → 显存账与启动命令 |
+| **`open-source`** | GitHub 飙星单品、Claude Code/Codex 插件、Agent 工具（含**宝藏工具日更**） | 袋鼠帝 + 智猩猩 + 量子位 | 痛点账单破题 → 大白话是什么 → 效果截图 → 核心一层机制 → 安装教程与地址 → **直接接 4 行模块（零收尾废话）** |
+| **`tech-deep`** | Qwen/DeepSeek 技术报告、OPD/SFT/Agentic RL/推理加速论文精读 | 智猩猩 + 机器之心 + 刘聪NLP | 单点技术死穴开场 + 元信息卡 → 1 个日常比喻拆机制 → 2 个消融“过程戏剧”细节 → 复现参考 |
+| **`local-deploy`** | XX 显卡/Mac 能不能跑某模型、GGUF 量化、vLLM/llama.cpp 调优（含**本地部署日更**） | 刘聪NLP + 袋鼠帝 + `vram_calc.py` | 硬件口径反差开场 → 能不能跑死判定 + 显存三件套表图 → 量化选型 → 带注释命令 → 速度四要素与真坑 |
+| **`industry-lens`** | API 价格战算账、开源 vs 闭源卡位、蒸馏争议、晚发纵深观察 | 智东西 + 机器之心 + 本号辨析体 | 同周期双事件对撞 → 第 3~5 段亮单一核心论点（进 h2）→ 算经济/算力总账 + 第三方交锋 → 1 个设问收束 |
+| **`roundup-list`** | GitHub 本周热门 AI 清单、Qwen/DeepSeek 衍生生态盘点（3–5 个项目） | 机器之心「今日开源」 | **零导语、零跨项目点评、零收尾总结！** 标题下直进 `## 纯项目名`（星标+痛点机制+图+命令），末项写完直连 4 行模块 |
 
-选出需要的后，用 raw.githubusercontent.com 下载：
+### 两个固定日更栏目的额外动作
+1. **宝藏工具日更**（归属 `open-source`，开工先读 `references/daily-tool-column.md`）：
+   ```bash
+   "$WEWRITE_PY" "$TOOLS/tool_radar.py" --out "$(pwd)/vault/candidates-$(date +%Y%m%d).json" --top 15
+   "$WEWRITE_PY" "$TOOLS/tool_vault.py" ingest --vault "$(pwd)/vault/tool-vault.json" --from "$(pwd)/vault/candidates-$(date +%Y%m%d).json"
+   "$WEWRITE_PY" "$TOOLS/tool_vault.py" status --vault "$(pwd)/vault/tool-vault.json"
+   # 发布后必做归档防重：
+   "$WEWRITE_PY" "$TOOLS/tool_vault.py" mark --vault "$(pwd)/vault/tool-vault.json" --name "{owner/repo}" --run-id "$RUN_ID" --title "{标题}"
+   ```
+2. **本地部署日更**（归属 `local-deploy`，开工先读 `references/local-deploy-column.md` + `references/local-deploy-topics.md`）：
+   ```bash
+   "$WEWRITE_PY" "$TOOLS/vram_calc.py" -m qwen3.8-27b -q UD-Q4_K_XL --sweep -g 24 --kv fp16
+   "$WEWRITE_PY" "$TOOLS/vram_calc.py" -m qwen3.8-27b -q UD-Q4_K_XL -g 24 --max-ctx
+   # 发布后必记台账防重：
+   echo "| $(date +%Y-%m-%d) | 选题# | 标题 | $RUN_ID | 已推送 |" >> "$(pwd)/vault/local-deploy-log.md"
+   ```
 
-```bash
-BASE="https://raw.githubusercontent.com/{owner}/{repo}/main"
-curl -sL "$BASE/{path}" -o "$IMG_DIR/{描述性文件名}.{ext}"
-```
+> ⚠️ **实测诚实红线**：本机无 NVIDIA 独显，跑不了大显存 GPU 推理。`vram_calc.py` 精算、GGUF 头解析、CLI 工具试装、引擎 `--help` 核验可写「我算了一遍 / 实装核对」；GPU 吞吐速度必须按能力边界表标明「社区实测（附硬件与出处）」或「官方数据」，**严禁编造第一人称 GPU 实测心理戏**。
 
-**来源 2：官方博客/新闻页（如 OpenAI、Anthropic、Qwen 官方博客）→ 用 WebFetch 或 curl 抓取**
+---
 
-方法 A：用 WebFetch 获取页面，prompt 要求列出所有图片 URL：
-```
-提取页面中所有 img 标签的 src URL，按类型分类：
-- banner/hero 图
-- benchmark 对比图
-- 架构图
-- demo 效果图
-完整列出每个图片的完整 URL。
-```
+## Phase 0：环境与路径初始化（每次必带 PATH 修复）
 
-方法 B：如果 WebFetch 返回的 URL 不完整，用 curl 补抓：
-```bash
-curl -sL "{官方博客URL}" | grep -oP 'https?://[^"<>]+\.(png|jpg|jpeg|webp)' | head -20
-# 或针对 CDN 域名
-curl -sL "{官方博客URL}" | grep -oP '(src|content)="[^"]*"' | grep -i 'oss\|cdn\|static' | head -20
-```
-
-**来源 3：用户分享的公众号文章 → 提取文章中的配图**
-
-用户发来微信公众号链接时（如 `https://mp.weixin.qq.com/s/...`），**先把文章里的图片保存下来**：
+本机默认 Bash 的 `PATH` 残缺（缺 `wewrite`/`head`/`dirname`），且 Python 脚本只认 `C:/...` 正斜杠 Windows 路径（不认 `/c/...` MSYS 路径），每次执行前先导出：
 
 ```bash
-# 方法 A：从文章 HTML 提取 img URL（微信公众号图片通常以 mmbiz.qpic.cn 域名）
-curl -sL "{公众号文章URL}" | grep -oP 'https?://[^"<>]+mmbiz\.qpic\.cn[^"<>]+' | head -10
+export PATH="/c/Users/lulu/bin:/usr/bin:/bin:/c/Windows/System32:$PATH"
+WEWRITE_PY="C:/Users/lulu/.workbuddy/binaries/python/envs/default/Scripts/python.exe"
+TOOLS="C:/Users/lulu/.workbuddy/skills/tech-wechat-writer/tools"
+HOME_DIR="$(wewrite home)"
+OUT_DIR="$(pwd)/outputs/{主题简称}-$(date +%Y%m%d)"
 
-# 方法 B：从页面提取 data-src 属性
-curl -sL "{公众号文章URL}" | grep -oP 'data-src="[^"]+"' | head -10
-
-# 方法 C：从页面 img 标签提取所有图片
-curl -sL "{公众号文章URL}" | grep -oP '<img[^>]+src="[^"]+"' | grep -oP 'src="[^"]+"' | head -10
-```
-
-这些图片通常有：
-- benchmark 对比图（如 Arena 排名截图）
-- 官方公告截图（如 changelog 通知截图）
-- 产品 UI 截图
-- 新闻报道的配图
-
-下载后需要裁剪去水印，**用 Read 验证内容再决定是否使用**。
-
-**来源 4：WebSearch 搜索到的新闻文章 → 提取文章配图**
-
-```bash
-# 对搜索结果的 URL（如 tech.sina.cn、163.com、new.qq.com）提取图片
-curl -sL "{新闻URL}" | grep -oP 'https?://[^"<>]+\.(png|jpg|jpeg|webp)' | grep -v 'avatar\|icon\|logo' | head -15
+wewrite diagnose --json 2>&1 | head -40
+"$WEWRITE_PY" -c "import PIL; print('Pillow', PIL.__version__)"
 ```
 
 ---
 
-**统一的图片优先级筛选（跨所有来源）：**
+## Phase 1：建任务、一手深挖与真实配图抓取
 
-| 优先级 | 图片类型 | 典型特征 | 用途 |
-|--------|---------|---------|------|
-| 1 | 品牌/hero 图 | 官方 logo、产品 banner、og-cover | 封面首选 |
-| 2 | demo/效果展示图 | 实际运行截图、输入输出对比 | 正文核心竞争力证明 |
-| 3 | 官方公告/benchmark 图 | changelog 截图、性能对比表 | 正文数据支撑 |
-| 4 | 案例/场景图 | 落地场景配图、行业案例 | 正文案例章节 |
-| 5 | 架构/流程图 | 技术架构图、训练流程图 | 正文技术原理章节 |
+### 1.1 建任务并锁定 `RUN_ID`
+```bash
+wewrite run start --topic "{主题}" --mode publish --visual-mode none
+RUN_ID="$(cat "$HOME_DIR/current_run")"
+RUN_DIR="$HOME_DIR/runs/$RUN_ID"
+wewrite run update --run-id "$RUN_ID" --patch '{"flags": {"skip_publish": false, "skip_image_gen": true, "use_writer_model": false}}'
+```
+- **防 `current_run` 漂移**：多任务并发时 `update` / `step` 一律显式带 `--run-id "$RUN_ID"`。
+- **用户给的参考链接只作调研入口**：成稿里**严禁出现**「我拿到的图文」「线索原文」「这几组数分属不同出处」等溯源考据话术，也不要截线索文章的文字当配图。
 
-**策略**：每个优先级挑 1 张最合适的，**每篇文章配 3-6 张图**。
+### 1.2 一手材料全覆盖（介绍/技术稿深度由调研决定）
+不要只看二手新闻摘要，必须把下面的一手源摸透：
+1. **官方仓库与资产**：查 GitHub 仓库 `README.md`、`assets/`、`benchmark-data.json`、配套 cookbook 与启动配置（匿名 API 403 限流时改用 `mcp__github__get_file_contents` 或 `mcp__github__search_repositories`）。
+2. **arXiv / 技术报告 PDF**：用 PyMuPDF `page.get_text()` 直接提取文本层里的完整 `Table N` 分值与消融实验设置，矢量插图用像素投影自动定界转高清 PNG（见 `image-guide.md`）。
+3. **社区真实体感与账单（Hacker News Algolia API）**：抓一手实测、Token 账单与踩坑原话（`web_fetch` 抓 HN 网页易反爬失败，直接走 API）：
+   ```bash
+   curl -s "https://hn.algolia.com/api/v1/search?query=<关键词>&tags=story" | "$WEWRITE_PY" -c "
+   import sys, json
+   for h in json.load(sys.stdin).get('hits', [])[:6]:
+       print(h['objectID'], '|', h['points'], 'pts |', h['num_comments'], 'cmts |', h['title'])
+   "
+   ```
+   拿到 `objectID` 后请求 `https://hn.algolia.com/api/v1/items/<objectID>` 递归提取 `children` 评论。
+
+### 1.3 下载真实官方配图（硬上限 10 张，禁 AI 生成）
+详细下载通道（GitHub Contents API / `fastly.jsdelivr.net`、Qwen OSS CDN、IT之家 RSS、腾讯新闻转载页 `inews.gtimg.com`、网易原图解码、SVG 转 PNG、GIF 抽帧）见 `references/image-guide.md`：
+- **格式净化**：微信接口不收 `.webp`、`.gif` 及伪装成 `.jpg` 的 WebP（报 `40137`）。所有下载图片统一用 `$WEWRITE_PY` PIL 验证并转为真 PNG/JPEG。
+- **逐张 Read 核验**：大图（>2000px 宽的柱状图）必须切块放大读数；官方附图里常藏着正文没写的 P50/P95 硬数据。
+- **数量封顶**：正文总图数（含表格图）控制在 **3–10 张**（超 10 张微信会静默吞掉末尾图！）；封面图裁成 `900×500` 存 `images/cover.png`，**绝不重复插进正文开头**。
+
+### 1.4 记录来源（`{run_dir}/sources.yaml`）
+记录 `title / url / source_name / date / used_for`（YAML 字段内避免裸英文双引号，写完用 `yaml.safe_load` 校验）。
 
 ---
 
-**通用处理步骤：**
+## Phase 2：定主题剧本与事实清单
 
-```bash
-IMG_DIR="{run_dir}/images"
-mkdir -p "$IMG_DIR"
-
-# 下载后 webp 批量转 png（微信不收 webp）
-cd "$IMG_DIR"
-python3 -c "
-from PIL import Image
-import glob
-for f in glob.glob('*.webp'):
-    im = Image.open(f).convert('RGB')
-    im.save(f.replace('.webp', '.png'), 'PNG')
-"
-rm -f *.webp
-```
-
-**每张图片用 Read 工具验证**——能显示、尺寸合理、内容跟预期一致。发现不对立刻删掉重找。
-
-**记录图片映射：**
-
-| 图片文件 | 插入位置 | 用途 | 来源 |
-|---------|---------|------|------|
-| `qwen38-arena.jpg` | 导语后 | Arena 排名截图 | 用户发的公众号文章 |
-| `project-demo.png` | "实测对比"章节后 | 效果对比 | GitHub 仓库 |
-| `table-pricing.png` | "价格"章节后 | 定价表 | table_style.py 生成 |
-
-**❌ 禁止行为：**
-- ❌ 用 PIL 自生成信息图/卡片代替下载官方图片
-- ❌ 下载了图片但不 Read 验证就直接用
-- ❌ GitHub 项目只靠扒 HTML 找图（用 git/trees API）
-- ❌ 用户发了公众号文章但不提取里面的图片
-- ❌ 图表/表格用 markdown 渲染而不转为图片
-
-#### 1.4b 图片映射清单
-
-下载完成后，建立一个简单映射记录每张图片和文章章节的对应关系：
-
-```
-| 图片 | 类型 | 用于章节 | 来源 |
-|------|------|---------|------|
-| demo-screenshot.png | 效果展示 | 03 实测效果 | GitHub README |
-| benchmark-chart.png | 评测对比 | 02 性能数据 | arXiv 论文 |
-| architecture.png | 架构图 | 01 技术原理 | 官方博客 |
-| official-banner.png | 封面候选 | 封面 | 官网 |
-```
-
-#### 1.5 记录来源
-
-所有网页素材记录到 `sources.yaml`：
-
-```yaml
-sources:
-  - title: 文章标题
-    url: 完整URL
-    source_name: 来源名称
-    date: YYYY-MM-DD
-    used_for: 该来源用于文章的哪些内容
-```
-
-### Phase 2：撰写文章
-
-#### 2.1 选题检查（写文前必须过）
-
-读取 `references/style-guide.md`，对照「每日选题 7 条检查清单」评估选题。**满足 3 条以上才继续写。** 不满足则换选题。
-
-#### 2.2 建立写作框架
-
-读取 `references/style-guide.md`，按「大模型前线观察」爆款风格撰写。先保存 `brief.yaml`：
-
-```yaml
-topic: 主题
-angle: 切入角度
-framework:
-  1. 导语（hook + 核心事实）
-  2-N. 正文段落（每段一个子主题）
-  N. 结尾（前瞻判断或行业意义）
-section_count: 4-6
-estimated_length: 1000-2000字
-style: 大模型前线观察爆款风格
-requirements:
-  - 每个数字必须标注来源
-  - 不对未经验证的细节做断言
-  - 配图位置标注
-```
-
-#### 2.2 建立 claims 清单
-
-将所有事实性声明记录到 `claims.yaml`，每条标注来源和验证状态：
-
-```yaml
-- claim: 具体声明
-  source: 来源
-  verified: true/false
-```
-
-**关键规则**：
-- 没有来源支持的数字、日期、引述一律不写入文章
-- 自媒体提到的细节如果权威来源未确认，标记 `verified: false` 并在文章中不采用
-- 跨来源冲突时，优先采用官方来源和权威媒体
-
-#### 2.4 撰写正文并嵌入配图和互动触点
-
-按 `references/style-guide.md` 中的风格指南撰写 `article.md`。
-
-**字数控制**：热点速报 800-1200 字 / 实测教程 1500-2500 字。
-
-**互动触点嵌入**：必须在文章三个位置插入互动引导（模板参考 style-guide.md）：
-
-| 位置 | 类型 | 作用 |
-|------|------|------|
-| 文章 1/3 处 | 点赞引导 | 提升互动率 |
-| 文章 2/3 处 | 评论引导（三选一） | 提升留言率 |
-| 文末 | 在看引导 | 提升推荐量 |
-
-**文末关注引导模块**：每篇文章末尾必须添加关注引导模块（标准版或爆款版），**不可省略**。这是将爆款流量转化为粉丝的关键。
-
-**搜索优化**：标题前半段含核心关键词，文末加 3-5 个话题标签。
-
-**配图嵌入规则**：根据 1.4b 的图片映射清单，**按内容相关性**将真实图片插入到对应的文章章节中：
-
-| 图片类型 | 插入位置 | 示例 |
-|---------|---------|------|
-| 架构/流程图 | 在解释技术原理的章节开头或中间 | "K3 基于 KDA 注意力机制构建——" [插架构图] |
-| 评测/benchmark 图 | 在对比性能数据的段落之后 | "在 OmniDocBench 上拿了 96.58 分" [插评测对比图] |
-| demo/效果展示图 | 在展示实测效果的章节 | "下面是输入一张扫描文档，输出的 Markdown" [插 demo 图] |
-| 官方 banner/介绍图 | 导语之后、第一个章节之前 | 开头对项目/产品做总体介绍后 |
-
-在 Markdown 中嵌入图片：
-
-```markdown
-![图片描述](images/文件名.png)
-*图片说明文字（来源：来源标注）*
-```
-
-每张图必须有：描述性 alt 文字 + 来源标注的图注。
-
-**禁止行为**：
-- 禁止用 PIL/Pillow 自生成信息图、卡片图、时间线图
-- 禁止在图片上叠加文字生成新图
-- 所有插图必须来自下载的官方/项目原始图片
-
-**例外：表格可以用图片承载。** 微信公众号编辑器对 markdown 表格渲染极差（列宽被截、字符竖排），所有结构化对比类数据必须用图片表格。详见 2.3b。
-
-#### 2.3b 生成表格图片
-
-如果文章需要结构化对比（benchmark、价格、参数等），用 `~/.workbuddy/skills/tech-wechat-writer/tools/table_style.py` 生成图片：
-
-```python
-import sys
-sys.path.insert(0, '~/.workbuddy/skills/tech-wechat-writer/tools')
-from table_style import make_comparison_table
-
-make_comparison_table(
-    headers=['模型', '调整前价格', '调整后价格', '变化说明'],
-    rows=[
-        ['GPT-5.6 Luna', '输入 $1.00\n输出 $6.00', '[GREEN]输入 $0.20\n[GREEN]输出 $1.20', '[RED]🔻 输入降价 80%\n[RED]🔻 输出降价 80%'],
-        # ... 更多行
-    ],
-    output_path='images/table-pricing.png',
-    col_widths=[1.3, 1.2, 1.2, 1.3],
-)
-```
-
-**颜色前缀**：`[RED]`红 / `[GREEN]`绿 / `[ORANGE]`橙
-**emoji 自动检测**：emoji 字符用 seguiemj 字体，中文用 msyh 字体，两者混排不丢字
-**样式特征**：表头分色（灰/蓝/绿/黄）、降价绿色、新增 emoji ⚡、降价 emoji 🔻、圆角白底卡片
-
-生成后在 article.md 中用标准图片语法引用：
-```markdown
-![表格说明](images/table-pricing.png)
-*表格说明文字。（来源：xxx）*
-```
-
-#### 2.4 标记步骤完成
-
-```bash
-wewrite run step topic completed
-wewrite run step write completed
-```
-
-### Phase 2.5：No AI Slop 检测与去味
-
-写完后、审稿前，必须跑一遍 no-ai-slop 检测。这个阶段分两步：先 detect 找模式，再 edit 修。
-
-#### 2.5a 读取正文并检测
-
-用 no-ai-slop 的 detect 模式扫描 `article.md`，输出命中的模式清单。检查以下 15 类 pattern：
-
-| 类别 | 检查项 |
-|------|--------|
-| 结构 | Robotic rhythm（重复句式/段落骨架）、Throat-clearing openers、Rhetorical setups |
-| 结尾 | Fake-profound kicker（假深度金句）、Summary-recap endings（结尾复读前文） |
-| 句式 | Binary contrasts、Colon reveals（冒号抖包袱）、Dramatic fragmentation、Negative listing |
-| 用词 | Em dash 滥用（——超 3 处）、Synonym cycling、Weasel attribution（无源引用）、Importance puffery（夸大重要性）、Weak verbs |
-| 格式 | Formatting slop（emoji 标题、过量的加粗/列表）、Bold sprinkling |
-
-#### 2.5b 按结果修复
-
-针对命中的模式逐条修：
-
-- **Robotic rhythm**：打散重复句式，不同章节用不同开头方式（叙述句/设问/直接甩数据）
-- **Fake-profound kicker**：删除隐喻式金句，用最具体的事实句收束
-- **Summary-recap ending**：删除结尾复述，停在最后一个实质判断上
-- **Em dash 滥用**：全文字数不超的短文控制在 3 处以内，其余换句号或逗号
-- **Throat-clearing**：直接删掉"说白了""这么说吧""说人话就是"，后面的句子就能开头
-- **Rhetorical setups**："你可能会问""有人会说"→ 删掉引导，直接讲观点
-- **Bold sprinkling**：加粗只用于关键数字和结论判断，不做段落内高频加粗
-
-修复后直接覆盖 `article.md`，同步到 `draft.md` 和 `article-illustrated.md`。
-
-#### 2.5c 归档
-
-```bash
-cp "{run_dir}/article.md" "{run_dir}/article-noaislop.md"
-```
-
-保留去味前版本方便对比。做完后进入 Phase 3。
+1. **选题门控**：对照 `references/topic-system.md` 第 3 节 6 条清单，补齐缺失的一手增量。
+2. **建立框架（`{run_dir}/brief.yaml`）**：先读 `references/theme-playbooks.md` 对应主题章节与 `references/anti-ai-slop-zh.md` 第 2 节黄金钩子，写入：
+   ```yaml
+   topic: 主题名称
+   theme: model-release | open-source | tech-deep | local-deploy | industry-lens | roundup-list
+   benchmark_style: 机器之心+刘聪NLP | 袋鼠帝+智猩猩 | 量子位 等
+   opening_hook: 痛点账单 | 越级数字反差 | 海外沸腾现场 | 单点技术死穴 | 双事件同框
+   sections:
+     - 小节标题（纯文字无编号无冒号） → 核心交付点与对应配图
+   ```
+3. **建立事实表（`{run_dir}/claims.yaml`）**：每条关键数字、对比关系、发布日期标注一手出处与 `verified: true`。查无实据的自媒体传言一律剔除，绝不用模型记忆补洞。
 
 ---
 
-### Phase 3：事实核查与审稿
+## Phase 3：撰写初稿（标杆号质感 + 零八股模具）
 
-#### 3.1 交叉验证
+依次对照 `references/theme-playbooks.md`（管结构）、`references/writing-craft.md`（管标杆号技法）与 `references/style-guide.md`（管底线硬规则）撰写 `{run_dir}/article.md`：
 
-逐项核对文章中的：
-- 数字（参数、分数、价格、排名）→ 对照 claims.yaml 和原始来源
-- 日期 → 确认与报道一致
-- 引述 → 确认是原话，非转述
-- 对比关系 → 确认"A 超过 B"等判断有数据支撑
+1. **开篇直接进场（禁开头 3 行目录地图、禁“近日 XX 发布”）**：
+   - `roundup-list` 标题下直接进第一个 `## 纯项目名`；其余主题前 120 字用痛点账单、参数视觉锤或社区现场直接抓人。
+2. **短段呼吸感 + 单句换气段（学量子位/机器之心）**：
+   - 手机屏每段 ≤ 3~4 行（建议 ≤ 110 字，警戒线 140 字）；全文穿插 **3–6 个单句短段（8–22 字）**调节节奏，打破均质方砖段。
+3. **图表载全量，正文只打 1~2 个七寸（2026-11-12 铁律）**：
+   - **严禁把榜单上的十几项跑分挨个抄成文字墙！** 全量对比一律放进官方榜单图或 `table_style.py` 表格图，正文每张图只挑 **1~2 个最反常识、最有冲击力的对比**用「绝对值 + 倍数」讲透。
+4. **Demo 实测走「三拍节奏」**：
+   - ① 一句背景（测什么痛点）→ ② Prompt / 命令独立成块 + 真实结果图 → ③ 一两句口语点评收口。
+5. **留住 1~2 个“过程戏剧”细节 + 1 个日常主比喻**：
+   - 优先保留“先踩坑/失败 → 定位原因 → 逆袭跑通”的真实过程细节；复杂机制配 1 个日常直觉类比讲透。
+6. **正向指路不泼冷水**：
+   - 零局限/劝退章节，把门槛写成「什么硬件选哪一档最爽、哪个开关必开」。
+7. **收尾精准服从主题 + 固定 4 行模块**：
+   - `open-source` 与 `roundup-list` 在项目地址/最后一个事实后**立刻刹车**，不写总结段；其余主题一句干脆选型判断或单一设问收束，紧贴写入居中加粗 4 行 HTML 模块（中间无空行、上方无 `---`、保持 `align="center"` 英文直引号）：
 
-发现冲突时的处理：
-1. 优先补查更多来源确认
-2. 查不到就删除该声明或缩小范围
-3. 跨来源冲突时采用更权威的来源，并在 claims.yaml 中记录冲突
-4. 绝不用模型记忆补洞
+```html
+<p align="center"><strong>一键三连『点赞』『转发』『小心心』，让更多人看到。</strong></p>
+<p align="center"><strong>欢迎在评论区留下你的想法！</strong></p>
+<p align="center"><strong>✨ 点亮星标 ✨</strong></p>
+<p align="center"><strong>公众号「大模型前线观察」，每日追踪大模型前沿动态。</strong></p>
+```
 
-#### 3.2 编辑审稿
+写完标记：
+```bash
+wewrite run step topic completed --run-id "$RUN_ID"
+wewrite run step write completed --run-id "$RUN_ID"
+```
+
+---
+
+## Phase 4：原生中文去 AI 味（必过关）
+
+对照 `references/anti-ai-slop-zh.md` 逐段清洗初稿中的中文 AI 病灶（不再只跑英文 `no-ai-slop` 走过场）：
+
+| 中文 AI 病灶 | 清洗动作 |
+|-------------|---------|
+| **README 翻译说明书腔** | 砍掉 `旨在`、`提供一套…解决方案`、`赋能`、`生态闭环`、`展现出卓越性能`，还原成具体动作与省钱/省时结果 |
+| **机械顺序词连排** | 删光 `首先是 / 接下来是 / 第三部分是 / 第一样是 / 此外 / 与此同时 / 总而言之`，改用事理追问钩子衔接 |
+| **调研考据与元叙述** | 彻底清除 `我拿到的图文 / 线索原文 / 这三组数分属三处 / 这里必须说清楚 / 本文将从三方面` |
+| **榜单数据复读墙** | 图表上下若有连续报分数的长段，砍掉 80% 细碎分值，只留 1~2 个核心反差句 |
+| **均质方砖段 & 破折号泛滥** | 拆开 >120 字的厚重段落，补入单句短段；全文 `——` 压在 3 处以内；加粗收到 4–8 处核心锚点 |
+| **引号规范** | 中文正文引号统一用弯引号 `“ ”` 或 `「 」`，同时检查未误伤结尾 HTML 的 `align="center"` |
+
+清洗后保存备份：`cp "$RUN_DIR/article.md" "$RUN_DIR/article-noaislop.md"`。
+
+---
+
+## Phase 5：事实核查、审稿与爆款标题定稿
+
+### 5.1 交叉核验与 `content-eval`
+逐个核对正文数字、单位（`GB` vs `GiB`、`with tools` vs `no tools`）与图表一致。保存 `draft.md` 与 `assessment.yaml`，运行 `wewrite content-eval` 直至 `publishable=true`（注意先确认 `current_run` 仍指向 `$RUN_ID`）。
+
+### 5.2 按主题拟定爆款标题（`references/headline-craft.md`）
+- 若用户在选题清单里已给好打磨成熟的标题 → 跑 `headline_check.py` 确认无格式 ERROR 后**直接采用原句**。
+- 若自由拟题 → 按 `headline-craft.md` 第 3 节对应主题公式写出 **6–8 条候选**，满足：**无横线无冒号、整数视觉锤、强动作/高诱惑交付物、≤32 字（硬上限 34）**，用脚本批量自检：
+  ```bash
+  "$WEWRITE_PY" "$TOOLS/headline_check.py" --file "$RUN_DIR/article.md"
+  ```
+- 选定最优标题后，同步更新 `# 标题`、首屏第一段钩子与 `--digest`（≤120 UTF-8 字节），并在 **`finish` 之前**写入元数据（`finish` 后 run 会锁死）：
+  ```bash
+  wewrite run update --run-id "$RUN_ID" --patch '{"editorial":{"decision":"pass","pass_number":1,"publishable":true},"seo":{"title":"最终标题","alt_titles":["备选1","备选2"],"digest":"120字节内摘要","tags":["Qwen","DeepSeek","大模型"]}}'
+  wewrite run step review completed --run-id "$RUN_ID"
+  wewrite run finish --run-id "$RUN_ID"
+  ```
+
+---
+
+## Phase 6：表格转图、配图合成与预览
+
+1. **表格生成与预检**：对比表用 `$WEWRITE_PY` 调 `table_style.py` 生成 PNG（颜色前缀 `[RED]/[GREEN]/[ORANGE]` 仅放行首），**必须紧接运行预检**：
+   ```bash
+   "$WEWRITE_PY" "$TOOLS/check_tables.py" "$RUN_DIR/gen_tables.py"
+   ```
+   确保 `0` 硬断、`0` 超高折行，再用 `Read` 目视确认图片清晰无串列。
+2. **配图嵌入与路径正斜杠**：将图片写入 `article-illustrated.md`（路径一律用正斜杠 `images/xxx.png` 或 `C:/...`，严禁用 `\`；每图带描述性 `alt`，**图下不加任何说明行/来源行**）。
+3. **生成预览（HTML 手动导入时修复 `<pre>` 断行）**：
+   ```bash
+   wewrite preview "$RUN_DIR/article-illustrated.md" --theme professional-clean --no-open -o "$RUN_DIR/preview.html"
+   ```
+   （若需手动导入 `preview.html`，按 `publish-checklist.md` 脚本剥除 `<pre>` 内的 `<span leaf=""><br/></span>`。）
+
+---
+
+## Phase 7：发布前机械门禁（任一不过绝不推送）
 
 ```bash
-cp "{run_dir}/article.md" "{run_dir}/draft.md"
-wewrite run step review in_progress
+# 1. 排版硬规则 + 中文 AI 腔机械扫描（按本文实际主题传 --type，ERROR 退出码 1）
+"$WEWRITE_PY" "$TOOLS/check_format.py" "$RUN_DIR/article-illustrated.md" \
+  --type model-release --cover "$RUN_DIR/images/cover.png"
+
+# 2. 微信 HTML 兼容性与 10 图上限检查
+wewrite validate "$RUN_DIR/preview.html" --json
+
+# 3. 查看当前出口 IP（备查 40164 白名单）
+"$WEWRITE_PY" -c "import urllib.request; print(urllib.request.urlopen('https://ifconfig.me/ip', timeout=10).read().decode().strip())"
 ```
+- `check_format.py` 退出码非 0 必须全修清零；对报出的 AI 腔 / 文字墙 / 报菜名 WARN 也要主动打磨干净。
 
-撰写 `assessment.yaml`：
+---
 
-```yaml
-decision: pass  # 或 revise
-pass_number: 1
-dimensions:
-  accuracy: 1-5
-  viewpoint: 1-5
-  usefulness: 1-5
-  voice: 1-5
-  readability: 1-5
-blockers: []
-major_issues: []
-notes: "审稿说明"
-```
+## Phase 8：直推草稿箱与 API 实读验证
 
-生成审稿报告：
+校验全过后**直接推送草稿箱，无需停下来反复问用户“要不要推”**（加 `NO_PROXY` 防本机未启动的系统代理报 `ProxyError 10061`）：
 
 ```bash
-wewrite content-eval --draft "{run_dir}/draft.md" --final "{run_dir}/article.md" \
-  --assessment "{run_dir}/assessment.yaml" --output "{run_dir}/review-report.json" --json
-```
+wewrite run resume "$RUN_ID"
+wewrite run permission publish allow --run-id "$RUN_ID"
+wewrite run step publish in_progress --run-id "$RUN_ID"
 
-**只有 `publishable=true` 才能进入下一步。** 如果不通过，直接修改文章后重新审稿，最多两轮。
-
-#### 3.3 封存正文
-
-```bash
-wewrite run update --patch '{"editorial":{"decision":"pass","pass_number":1,"publishable":true},"seo":{"title":"标题","alt_titles":["备选1","备选2"],"digest":"40字内摘要","tags":["标签"],"quality_score":0},"provenance":{"verified_sources":N,"unverified_sources":0}}'
-wewrite run step review completed
-wewrite run finish
-```
-
-### Phase 4：配图与预览
-
-#### 4.1 生成带图副本
-
-```bash
-cp "{run_dir}/article.md" "{run_dir}/article-illustrated.md"
-```
-
-在 `article-illustrated.md` 中，根据图片映射清单（1.4b），将图片引用插入到对应的章节位置。**只插入下载的真实图片，不生成任何新图片。**
-
-#### 4.2 准备封面图
-
-从已下载的图片中选一张作为封面。**封面优先级：**
-
-| 优先级 | 图片来源 | 说明 |
-|--------|---------|------|
-| 1 | 官方 banner/hero 图 | 最代表项目形象，视觉效果好 |
-| 2 | 架构图 | 有信息量的同时也有设计感 |
-| 3 | demo 效果展示图 | 直观展示项目价值 |
-
-选定封面原图后，用 Pillow **仅做裁剪和缩放**到 900×500（微信封面标准比例），**不在图片上叠加任何文字或元素**：
-
-```python
-from PIL import Image
-im = Image.open(cover_path).convert('RGB')
-w, h = im.size
-target_ratio = 900 / 500
-current_ratio = w / h
-if current_ratio > target_ratio:
-    # 原图太宽，居中裁剪
-    new_w = int(h * target_ratio)
-    left = (w - new_w) // 2
-    im = im.crop((left, 0, left + new_w, h))
-else:
-    # 原图太高，居中裁剪
-    new_h = int(w / target_ratio)
-    top = (h - new_h) // 2
-    im = im.crop((0, top, w, top + new_h))
-im = im.resize((900, 500), Image.LANCZOS)
-im.save(cover_png_path, 'PNG')
-```
-
-**封面操作禁令**：
-- 禁止用 draw.text() 在封面上加文字
-- 禁止用 PIL 生成新背景、新卡片、新图形
-- 封面必须是原始图片的裁剪/缩放版，不含任何后期叠加
-
-#### 4.3 生成预览
-
-```bash
-wewrite preview "{run_dir}/article-illustrated.md" --theme professional-clean --no-open -o "{run_dir}/preview.html"
-```
-
-验证预览中的图片数量是否正确，图片是否显示正常。
-
-#### 4.4 复制到输出目录
-
-```bash
-OUT_DIR="C:/Users/lulu/WorkBuddy/Claw/{主题简称}-{日期}"
-mkdir -p "$OUT_DIR/images"
-cp "{run_dir}/article.md" "$OUT_DIR/"
-cp "{run_dir}/article-illustrated.md" "$OUT_DIR/"
-cp "{run_dir}/preview.html" "$OUT_DIR/"
-cp "{run_dir}/sources.yaml" "$OUT_DIR/"
-cp "{run_dir}/images/"* "$OUT_DIR/images/"
-```
-
-### Phase 5：推送到草稿箱
-
-#### 5.1 授权
-
-```bash
-wewrite run permission publish allow
-wewrite run step publish in_progress
-```
-
-封面已在 Phase 4.2 准备好（从下载的原始图片裁剪为 900×500）。
-
-#### 5.2 推送
-
-```bash
-wewrite publish "{run_dir}/article-illustrated.md" \
-  --cover "{run_dir}/images/cover.png" \
+NO_PROXY="*" no_proxy="*" wewrite publish "$RUN_DIR/article-illustrated.md" \
+  --cover "$RUN_DIR/images/cover.png" \
   --theme professional-clean \
-  --title "{标题}" \
-  --digest "{40字内摘要}" 2>&1 | tail -40
+  --title "{最终标题}" \
+  --author "大模型前线观察" \
+  --digest "{120字节内摘要}" 2>&1 | tail -40
 ```
 
-#### 5.3 收尾
+- **抓准草稿 `media_id`**：取 `Draft created! media_id:` 那一行（上面 `-> media_id:` 是封面的，别混）。
+- **已建草稿后续修改铁律**：若文章已推入草稿箱，后续改标题、改文字或换表格图，**严禁重跑 `wewrite publish` 制造重复草稿**，一律走微信 `cgi-bin/draft/update` 原地更新（详见 `headline-craft.md` 与 `publish-checklist.md`）。
+- **API 实读验真**：推送后跑 `publish-checklist.md` 步骤 4 的 `draft/batchget` / `draft/get` 校验脚本，确认线上草稿 `title`、`digest`、`author` 及 `mmbiz.qpic.cn` 正文图数量与本地完全一致。
+- **归档收尾**：将成稿、配图、`preview.html`、`sources.yaml` 拷入 `$OUT_DIR`，并追加工作记录到当前工作区记忆日志。
 
-```bash
-# 更新任务状态
-wewrite run update --patch '{"publish":{"preview_html":"...","cover_image":"images/cover.png","published":true,"media_id":"记录的media_id"}}'
-wewrite run step publish completed
+---
 
-# 复制封面到输出目录
-cp "{run_dir}/images/cover.png" "$OUT_DIR/images/"
-```
+## 参考资料按需加载索引
 
-#### 5.4 记录记忆
-
-```bash
-# 更新当日工作记录
-MEM_FILE="C:/Users/lulu/WorkBuddy/Claw/.workbuddy/memory/YYYY-MM-DD.md"
-echo "- 写公众号文章：{主题}。{来源数}个来源交叉验证，配图{N}张，已推送草稿箱。输出目录：{OUT_DIR}。wewrite run_id: {run_id}。" >> "$MEM_FILE"
-```
-
-## 输出交付
-
-完成后向用户报告：
-1. **标题**和**字数**
-2. **来源数量**和验证情况
-3. **配图列表**：每张图的来源（官方地址/论文/截图）和插入位置
-4. **封面**：从哪张原始图片裁剪而来
-5. **草稿 media_id**
-6. **文件位置**（输出目录路径）
-7. **审稿中发现并修正的问题**（如有）
-8. 提醒用户：草稿在公众号后台「草稿箱」，需手动确认发布
-
-## 排版格式硬规则（每篇必须遵守）
-
-撰写和发布阶段逐条自查，这 5 条是硬性排版要求：
-
-1. **标题无横线无冒号**：标题里不能用横线（-）和冒号（:）做分隔。型号名如 GLM-5.3 写成 GLM5.3。
-2. **章节标题纯文字居中**：h2 用陈述句，不带数字编号（一二三）、不带冒号、不带横线/竖条装饰。`professional-clean` 主题会把 `## ` 标题渲染成居中纯文字。
-3. **代码块黑底白字**：代码块背景 `#000000`、文字 `#ffffff`；行内代码保持浅底即可。由 `professional-clean` 主题处理，正文正常用 fenced code block，不要手动写颜色/背景样式。
-4. **表格用图片**：公众号 markdown 表格渲染差，所有表格用图片（PNG）呈现，正文用 `![](图片路径)` 引用（见 2.3b）。
-5. **文末引导语**：每篇结尾加 1-2 句自然的关注/在看/转发引导，如「觉得有启发？点个「在看」，转发给朋友。关注本号，持续追踪大模型前沿动态。」——不要整块海报式模块。
-
-## 关键约束
-
-1. **事实优先**：没有来源的数字不写，不确定的细节不猜。
-2. **选题筛选**：写文前对照 7 条选题清单，满足 3 条以上才写。
-3. **字数控制**：热点 800-1200 字 / 实测 1500-2500 字。
-4. **真实图片 4 种来源**：GitHub 仓库（git/trees API）、官方博客（WebFetch+curl）、用户发的公众号文章（提取 mmbiz 图片）、搜索结果新闻（curl grep）。下载后 Read 验证、webp 转 png。封面从真实图裁剪不叠文字。禁止 PIL 自生成。3-6 张/篇。
-5. **互动触点**：每篇 3 个互动触点（1/3 处点赞、2/3 处评论、文末在看）+ 文末关注模块。
-6. **风格一致**：严格遵循 `references/style-guide.md`。
-7. **端到端自动**：从搜索到推送草稿箱一气呵成。
-8. **独立任务目录**：每篇文章用独立 wewrite run。
-9. **排版硬规则**：标题无横线冒号、h2 居中纯文字、代码黑底白字、表格用图片、文末引导语——见「排版格式硬规则」章节。
-
-## 资源
-
-### references/
-- `style-guide.md` — 「大模型前线观察」公众号爆款风格写作指南，提炼自11篇高阅读量文章的共性规律+12篇低阅读量文章的反面教材+一手稀缺素材vs分析文章的选题策略，包含选题方向与避坑、标题公式、开头套路、结构规范、泼冷水要求、金句结尾、一手素材策略、高阅读量自检清单、低阅读量避坑清单等。撰写正文前必读。
+| 文件 | 何时读取 | 核心职责 |
+|------|---------|---------|
+| `references/theme-playbooks.md` | **Phase 2 & Phase 3 必读** | **六大主题专属剧本**（模型首发/开源单品/论文精读/本地部署/前线观察/周榜清单）与标杆号打法 |
+| `references/anti-ai-slop-zh.md` | **Phase 3 & Phase 4 必读** | **中文去 AI 味 8 大病灶手术刀** + 7 大标杆号 5 种黄金开场钩子 + 60 秒快检表 |
+| `references/style-guide.md` | Phase 3 撰写前 | 账号统一人设、排版 6 条硬规则、短段呼吸感、图文错位分工、无独显诚实边界 |
+| `references/writing-craft.md` | Phase 2 & Phase 3 | 7 大标杆公众号（机器之心/量子位/新智元/刘聪NLP/智东西/智猩猩/袋鼠帝）偷师清单与正向表达心法 |
+| `references/headline-craft.md` | Phase 5.2 定标题 / 改标题 | 六大主题标题公式、整数视觉锤铁律、本号爆款语料、`draft/update` 原地改标题流程 |
+| `references/topic-system.md` | Phase 1 & Phase 2.1 找选题 | Qwen & DeepSeek 专属情报雷达、六大主题排期配比、选题 6 条门控清单 |
+| `references/image-guide.md` | Phase 1.3 & Phase 6 | 多源原图抓取通道、大图切片读数、SVG/GIF/WebP 转换、900×500 封面、`table_style.py` 规范 |
+| `references/publish-checklist.md` | Phase 7 & Phase 8 | Bash PATH 与路径防坑、`<pre>` 粘贴修复、代理绕过、API 验真脚本、原地更新草稿 |
+| `references/daily-tool-column.md` | 宝藏工具日更模式 | `tool_radar.py` + `tool_vault.py` 流水线、8 条门槛、恶意库黑名单、增速口径 |
+| `references/local-deploy-column.md` | 本地部署日更模式 | L0–L4 能力边界表、`vram_calc.py` 算账命令、Mac 统一内存折算、速度四要素 |
+| `references/local-deploy-topics.md` | 本地部署日更选题 | Qwen 家族架构底稿、社区实测锚点与候选选题台账 |

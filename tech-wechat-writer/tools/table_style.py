@@ -56,45 +56,133 @@ def split_emoji_text(text):
     return segments
 
 
+def _tokenize_for_wrap(text):
+    """把文本切成可断行单元：英文/数字词组整体保留，连字符、CJK 与标点可断。"""
+    tokens = []
+    buf = ''
+    buf_is_word = False
+    for ch in text:
+        # 连字符视为断点（排版惯例：GPQA-Diamond 可断在 '-' 后），其余 ASCII 词字符不断
+        is_word = ch.isascii() and ch not in '-' and (ch.isalnum() or ch in '_.:/%+()[]<>=')
+        if is_word:
+            if buf and not buf_is_word:
+                tokens.append(buf)
+                buf = ''
+            buf += ch
+            buf_is_word = True
+        else:
+            if buf and buf_is_word:
+                tokens.append(buf)
+                buf = ''
+            buf += ch
+            buf_is_word = False
+            tokens.append(buf)  # 单个非 word 字符立即成 token（可断）
+            buf = ''
+    if buf:
+        tokens.append(buf)
+    return tokens
+
+
+def _seg_width(draw, text, font_size, bold, emoji_pad=1.15):
+    """测量一段文本宽度，emoji 段按系数放大留余量。"""
+    w = 0
+    for seg, is_emoji in split_emoji_text(text):
+        f = get_font(font_size, bold=bold, emoji=is_emoji)
+        b = draw.textbbox((0, 0), seg, font=f)
+        w += (b[2] - b[0]) * (emoji_pad if is_emoji else 1.0)
+    return w
+
+
+def wrap_text(draw, text, max_w, font_size, bold=False):
+    """把 text 按 max_w 贪心断行，返回行列表。单词不在中间断，超宽单词硬断。"""
+    if not text:
+        return ['']
+    tokens = _tokenize_for_wrap(text)
+    tw = [_seg_width(draw, t, font_size, bold) for t in tokens]
+
+    lines = []
+    cur = ''
+    cur_w = 0.0
+    for t, w in zip(tokens, tw):
+        if not t.strip() and not cur:
+            continue  # 丢弃行首空白
+        if cur and cur_w + w > max_w:
+            lines.append(cur.rstrip())
+            cur = t if t.strip() else ''
+            cur_w = _seg_width(draw, cur, font_size, bold) if cur else 0.0
+        else:
+            cur += t
+            cur_w += w
+    if cur.strip():
+        lines.append(cur.rstrip())
+    if not lines:
+        return ['']
+
+    # 兜底：仍超宽的行按字符硬断
+    out = []
+    for ln in lines:
+        while _seg_width(draw, ln, font_size, bold) > max_w and len(ln) > 1:
+            cut = len(ln) - 1
+            while cut > 1 and _seg_width(draw, ln[:cut], font_size, bold) > max_w:
+                cut -= 1
+            out.append(ln[:cut])
+            ln = ln[cut:]
+        out.append(ln)
+    return out
+
+
 def draw_mixed_text(draw, text, color, bbox, font_size, bold=False):
     """
-    绘制混合 emoji + 文本，居中放在 bbox 内
+    绘制混合 emoji + 文本，按 bbox 宽度自动换行，整体垂直居中。
     bbox: (x0, y0, x1, y1)
-    返回: (总宽度, 总高度)
+    返回: (最宽行宽, 总高度)
     """
-    segments = split_emoji_text(text)
-    if not segments:
+    x0, y0, x1, y1 = bbox
+    avail_w = x1 - x0
+    if avail_w <= 0:
         return 0, 0
 
-    # 测量每段宽度
-    widths = []
-    for seg_text, is_emoji in segments:
-        font = get_font(font_size, bold=bold, emoji=is_emoji)
-        seg_bbox = draw.textbbox((0, 0), seg_text, font=font)
-        widths.append(seg_bbox[2] - seg_bbox[0])
-    total_w = sum(widths)
+    lines = wrap_text(draw, text, avail_w, font_size, bold)
+    line_h = font_size + 8
+    total_h = line_h * len(lines)
+    start_y = y0 + max(0, ((y1 - y0) - total_h) // 2)
 
-    # 垂直居中
-    f_main = get_font(font_size, bold=bold, emoji=False)
-    main_bbox = draw.textbbox((0, 0), '中', font=f_main)
-    line_h = main_bbox[3] - main_bbox[1]
-    y_center = (bbox[1] + bbox[3]) // 2 - line_h // 2
+    max_w = 0
+    cur_y = start_y
+    for ln in lines:
+        if not ln:
+            cur_y += line_h
+            continue
+        # 分段测量（emoji 用专用字体），逐行水平居中
+        segments = split_emoji_text(ln)
+        widths = []
+        for seg_text, is_emoji in segments:
+            f = get_font(font_size, bold=bold, emoji=is_emoji)
+            seg_bbox = draw.textbbox((0, 0), seg_text, font=f)
+            widths.append(seg_bbox[2] - seg_bbox[0])
+        total_w = sum(widths)
+        max_w = max(max_w, total_w)
 
-    # 水平居中 + 绘制
-    x0, _, x1, _ = bbox
-    start_x = (x0 + x1 - total_w) // 2
-    cur_x = start_x
-    for (seg_text, is_emoji), w in zip(segments, widths):
-        font = get_font(font_size, bold=bold, emoji=is_emoji)
-        # 垂直基线对齐：emoji 一般比中文高
-        if is_emoji:
-            seg_bbox = draw.textbbox((0, 0), seg_text, font=font)
-            seg_h = seg_bbox[3] - seg_bbox[1]
-            draw.text((cur_x, y_center + (line_h - seg_h) // 2 - 2), seg_text, fill=color, font=font)
-        else:
-            draw.text((cur_x, y_center), seg_text, fill=color, font=font)
-        cur_x += w
-    return total_w, line_h
+        f_main = get_font(font_size, bold=bold, emoji=False)
+        main_bbox = draw.textbbox((0, 0), '中', font=f_main)
+        glyph_h = main_bbox[3] - main_bbox[1]
+        y_center = cur_y + line_h // 2 - glyph_h // 2
+
+        start_x = x0 + max(0, (avail_w - total_w) // 2)
+        cur_x = start_x
+        for (seg_text, is_emoji), w in zip(segments, widths):
+            f = get_font(font_size, bold=bold, emoji=is_emoji)
+            # 垂直基线对齐：emoji 一般比中文高
+            if is_emoji:
+                seg_bbox = draw.textbbox((0, 0), seg_text, font=f)
+                seg_h = seg_bbox[3] - seg_bbox[1]
+                draw.text((cur_x, y_center + (glyph_h - seg_h) // 2 - 2), seg_text, fill=color, font=f)
+            else:
+                draw.text((cur_x, y_center), seg_text, fill=color, font=f)
+            cur_x += w
+        cur_y += line_h
+
+    return max_w, total_h
 
 
 def get_font(size, bold=False, emoji=False):
@@ -159,10 +247,6 @@ def make_comparison_table(
     F_CELL = 24
     F_SUB = 20
 
-    # 行高
-    HEADER_H = 70
-    CELL_H = 90
-
     # 画布宽（按 1080 缩放）
     TOTAL_W = 1080
     PADDING_X = 30
@@ -170,8 +254,48 @@ def make_comparison_table(
     total_weight = sum(col_widths)
     col_w = [int(INNER_W * w / total_weight) for w in col_widths]
 
+    # 单元格左右内边距
+    CELL_PAD = 6
+
+    # 行高常量
+    HEADER_LINE_H = F_HEADER + 8
+    MAIN_LINE_H = F_CELL + 8
+    SUB_LINE_H = F_SUB + 8
+
+    # 用临时 draw 预测量，决定动态行高（不再固定 90，文字多就换行拖高）
+    _probe = ImageDraw.Draw(Image.new('RGB', (8, 8)))
+
+    header_lines = 1
+    for i, h in enumerate(headers):
+        for part in str(h).split('\n'):
+            header_lines = max(
+                header_lines,
+                len(wrap_text(_probe, part, col_w[i] - CELL_PAD * 2, F_HEADER, True)),
+            )
+    HEADER_H = max(70, CELL_PAD * 2 + header_lines * HEADER_LINE_H)
+
+    row_heights = []
+    for row in rows:
+        need = 0
+        for c_idx, cell in enumerate(row):
+            cw = col_w[c_idx] - CELL_PAD * 2
+            cell = str(cell)
+            for p in ('[RED]', '[GREEN]', '[ORANGE]'):
+                if cell.startswith(p):
+                    cell = cell[len(p):].strip()
+            parts = cell.split('\n')
+            n_main = len(wrap_text(_probe, parts[0], cw, F_CELL, True))
+            n_sub = 0
+            if len(parts) > 1 and parts[1].strip():
+                n_sub = len(wrap_text(_probe, parts[1], cw, F_SUB, False))
+            h = n_main * MAIN_LINE_H
+            if n_sub:
+                h += 4 + n_sub * SUB_LINE_H
+            need = max(need, h)
+        row_heights.append(max(90, CELL_PAD * 2 + need))
+
     # 画布高
-    TABLE_H = HEADER_H + CELL_H * n_rows
+    TABLE_H = HEADER_H + sum(row_heights)
     TOTAL_H = TABLE_H + PADDING_X * 2
 
     im = Image.new('RGB', (TOTAL_W, TOTAL_H), BG)
@@ -185,8 +309,7 @@ def make_comparison_table(
         width=1,
     )
 
-    # 表头
-    f_header = get_font(F_HEADER, bold=True)
+    # 表头（支持\n分段与自动换行）
     x = PADDING_X
     y = PADDING_X
     for i, h in enumerate(headers):
@@ -197,23 +320,28 @@ def make_comparison_table(
             radius=0,
             fill=bg_color,
         )
-        # 表头文字
-        bbox = draw.textbbox((0, 0), h, font=f_header)
-        tw = bbox[2] - bbox[0]
-        th = bbox[3] - bbox[1]
-        draw.text(
-            (x + (col_w[i] - tw) / 2, y + (HEADER_H - th) / 2 - 4),
-            h, fill=TEXT_DARK, font=f_header,
-        )
+        # 收集所有行（每个\n段各自换行）
+        hl = []
+        for part in str(h).split('\n'):
+            hl.extend(wrap_text(draw, part, col_w[i] - CELL_PAD * 2, F_HEADER, True))
+        block_h = HEADER_LINE_H * len(hl)
+        sy = y + max(2, (HEADER_H - block_h) // 2)
+        for ln in hl:
+            draw_mixed_text(
+                draw, ln, TEXT_DARK,
+                (x + CELL_PAD, sy, x + col_w[i] - CELL_PAD, sy + HEADER_LINE_H),
+                F_HEADER, bold=True,
+            )
+            sy += HEADER_LINE_H
         x += col_w[i]
 
-    # 数据行
-    f_cell = get_font(F_CELL, bold=True)
-    f_sub = get_font(F_SUB)
+    # 数据行（行高自适应 + 自动换行）
+    row_y = PADDING_X + HEADER_H
 
     for r_idx, row in enumerate(rows):
+        CELL_H = row_heights[r_idx]
         x = PADDING_X
-        y = PADDING_X + HEADER_H + r_idx * CELL_H
+        y = row_y
 
         # 行底色（极淡的灰白交替）
         if r_idx % 2 == 0:
@@ -225,6 +353,7 @@ def make_comparison_table(
         for c_idx, cell in enumerate(row):
             cw = col_w[c_idx]
             cx = x
+            inner_w = cw - CELL_PAD * 2
 
             # 处理彩色前缀
             text = cell
@@ -246,14 +375,7 @@ def make_comparison_table(
             main_text = parts[0]
             sub_text = parts[1] if len(parts) > 1 else None
 
-            # 绘制主行
-            main_w, main_h = draw_mixed_text(
-                draw, main_text, color,
-                (cx, y + 18, cx + cw, y + 18 + F_CELL + 10),
-                F_CELL, bold=True,
-            )
-
-            # 绘制副行
+            sub_color = None
             if sub_text:
                 sub_color = TEXT_GRAY
                 if sub_text.startswith('[RED]'):
@@ -265,11 +387,33 @@ def make_comparison_table(
                 elif sub_text.startswith('[ORANGE]'):
                     sub_text = sub_text[8:].strip()
                     sub_color = TEXT_ORANGE
+
+            # 主行换行后逐行绘制，副行跟在后面，整体垂直居中
+            main_lines = wrap_text(draw, main_text, inner_w, F_CELL, True)
+            sub_lines = wrap_text(draw, sub_text, inner_w, F_SUB, False) if sub_color is not None else []
+
+            content_h = len(main_lines) * MAIN_LINE_H
+            if sub_lines:
+                content_h += 4 + len(sub_lines) * SUB_LINE_H
+            sy = y + max(4, (CELL_H - content_h) // 2)
+
+            for ln in main_lines:
                 draw_mixed_text(
-                    draw, sub_text, sub_color,
-                    (cx, y + 56, cx + cw, y + 56 + F_SUB + 10),
-                    F_SUB, bold=False,
+                    draw, ln, color,
+                    (cx + CELL_PAD, sy, cx + cw - CELL_PAD, sy + MAIN_LINE_H),
+                    F_CELL, bold=True,
                 )
+                sy += MAIN_LINE_H
+
+            if sub_lines:
+                sy += 4
+                for ln in sub_lines:
+                    draw_mixed_text(
+                        draw, ln, sub_color,
+                        (cx + CELL_PAD, sy, cx + cw - CELL_PAD, sy + SUB_LINE_H),
+                        F_SUB, bold=False,
+                    )
+                    sy += SUB_LINE_H
 
             x += cw
 
@@ -279,6 +423,7 @@ def make_comparison_table(
             fill='#E5E7EB',
             width=1,
         )
+        row_y += CELL_H
 
     im.save(output_path, 'PNG')
     return im.size
